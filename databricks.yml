@@ -1,0 +1,95 @@
+bundle:
+  name: att-ai-search-demo
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for the learning environment
+    default: workspace
+  source_schema:
+    description: Schema containing governed source data
+    default: staging_silver
+  ai_schema:
+    description: Schema containing AI-ready data and indexes
+    default: staging_ai
+  endpoint_name:
+    description: Databricks AI Search endpoint name
+    default: att-learning-ai-search
+  embedding_model_endpoint:
+    description: Databricks embedding model endpoint
+    default: databricks-qwen3-embedding-0-6b
+
+resources:
+  jobs:
+    ai_search_pipeline:
+      name: att-ai-search-staging-pipeline
+      max_concurrent_runs: 1
+
+      tasks:
+        - task_key: seed_learning_data
+          spark_python_task:
+            python_file: ./src/jobs/seed_learning_data.py
+            parameters:
+              - --catalog
+              - ${var.catalog}
+              - --source-schema
+              - ${var.source_schema}
+          environment_key: default
+
+        - task_key: prepare_ai_documents
+          depends_on:
+            - task_key: seed_learning_data
+          spark_python_task:
+            python_file: ./src/jobs/prepare_ai_documents.py
+            parameters:
+              - --catalog
+              - ${var.catalog}
+              - --source-schema
+              - ${var.source_schema}
+              - --ai-schema
+              - ${var.ai_schema}
+          environment_key: default
+
+        - task_key: provision_and_sync_index
+          depends_on:
+            - task_key: prepare_ai_documents
+          spark_python_task:
+            python_file: ./src/jobs/provision_and_sync_index.py
+            parameters:
+              - --catalog
+              - ${var.catalog}
+              - --ai-schema
+              - ${var.ai_schema}
+              - --endpoint-name
+              - ${var.endpoint_name}
+              - --embedding-model-endpoint
+              - ${var.embedding_model_endpoint}
+          environment_key: default
+
+        - task_key: validate_search
+          depends_on:
+            - task_key: provision_and_sync_index
+          spark_python_task:
+            python_file: ./src/jobs/validate_search.py
+            parameters:
+              - --catalog
+              - ${var.catalog}
+              - --ai-schema
+              - ${var.ai_schema}
+              - --endpoint-name
+              - ${var.endpoint_name}
+          environment_key: default
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies:
+              - "databricks-ai-search>=0.77,<1"
+
+targets:
+  staging:
+    mode: development
+    default: true
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/staging
+

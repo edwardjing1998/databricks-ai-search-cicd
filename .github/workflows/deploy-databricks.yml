@@ -2,6 +2,7 @@ name: Deploy Databricks AI Search Pipeline
 
 on:
   workflow_dispatch:
+
   push:
     branches:
       - main
@@ -9,7 +10,6 @@ on:
       - "src/**"
       - "tests/**"
       - "databricks.yml"
-      - "requirements-dev.txt"
       - "requirements-local.txt"
       - ".github/workflows/deploy-databricks.yml"
 
@@ -23,13 +23,25 @@ jobs:
     environment: staging
 
     env:
+      # Databricks staging environment configuration
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
 
-    steps:
-      - name: Check out source code
-        uses: actions/checkout@v4
+      # Local PySpark configuration for the GitHub runner
+      SPARK_LOCAL_IP: "127.0.0.1"
+      PYSPARK_PYTHON: "python"
+      PYSPARK_DRIVER_PYTHON: "python"
 
+    steps:
+      # -------------------------------------------------------
+      # 1. Download source code from the GitHub repository
+      # -------------------------------------------------------
+      - name: Check out source code
+        uses: actions/checkout@v5
+
+      # -------------------------------------------------------
+      # 2. Configure Python for local PySpark testing
+      # -------------------------------------------------------
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -37,42 +49,99 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-local.txt
 
+      # -------------------------------------------------------
+      # 3. Configure Java for local PySpark testing
+      # -------------------------------------------------------
       - name: Set up Java for local PySpark tests
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
+      # -------------------------------------------------------
+      # 4. Install local unit-test dependencies
+      # -------------------------------------------------------
       - name: Install test dependencies
-        run: python -m pip install --requirement requirements-local.txt
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --requirement requirements-local.txt
 
+      # -------------------------------------------------------
+      # 5. Display runtime versions for troubleshooting
+      # -------------------------------------------------------
+      - name: Verify Python Java and PySpark
+        run: |
+          which python
+          python --version
+          python -m pip --version
+          java -version
+          python -c "import sys; print('Python executable:', sys.executable)"
+          python -c "import pyspark; print('PySpark version:', pyspark.__version__)"
+
+      # -------------------------------------------------------
+      # 6. Run local Python and PySpark unit tests
+      # -------------------------------------------------------
       - name: Run unit tests
-        run: python -m pytest --quiet
+        run: python -m pytest tests --verbose
 
+      # -------------------------------------------------------
+      # 7. Validate YAML configuration files
+      # -------------------------------------------------------
       - name: Validate YAML syntax
         run: |
           python - <<'PY'
           import yaml
-          for path in ["databricks.yml", ".github/workflows/deploy-databricks.yml"]:
+
+          paths = [
+              "databricks.yml",
+              ".github/workflows/deploy-databricks.yml",
+          ]
+
+          for path in paths:
               with open(path, encoding="utf-8") as file:
                   yaml.safe_load(file)
+
               print(f"Validated {path}")
           PY
 
+      # -------------------------------------------------------
+      # 8. Install the Databricks CLI on the GitHub runner
+      # -------------------------------------------------------
       - name: Install Databricks CLI
         uses: databricks/setup-cli@main
 
+      # -------------------------------------------------------
+      # 9. Verify staging authentication
+      # -------------------------------------------------------
       - name: Verify Databricks configuration
         run: |
-          test -n "$DATABRICKS_HOST" || { echo "DATABRICKS_HOST is missing"; exit 1; }
-          test -n "$DATABRICKS_TOKEN" || { echo "DATABRICKS_TOKEN is missing"; exit 1; }
+          test -n "$DATABRICKS_HOST" || {
+            echo "DATABRICKS_HOST is missing"
+            exit 1
+          }
+
+          test -n "$DATABRICKS_TOKEN" || {
+            echo "DATABRICKS_TOKEN is missing"
+            exit 1
+          }
+
+          databricks version
           databricks current-user me
 
+      # -------------------------------------------------------
+      # 10. Validate the Databricks Asset Bundle
+      # -------------------------------------------------------
       - name: Validate Databricks bundle
         run: databricks bundle validate --target staging
 
+      # -------------------------------------------------------
+      # 11. Deploy jobs and resources into staging
+      # -------------------------------------------------------
       - name: Deploy Databricks bundle
         run: databricks bundle deploy --target staging
 
+      # -------------------------------------------------------
+      # 12. Run the deployed Databricks workflow
+      # -------------------------------------------------------
       - name: Run AI Search pipeline
         run: databricks bundle run --target staging ai_search_pipeline

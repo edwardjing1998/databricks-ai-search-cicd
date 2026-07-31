@@ -2,9 +2,17 @@ import argparse
 import sys
 from pathlib import Path
 
-# Make the project root importable for both a Databricks spark_python_task and
-# direct local execution with: python src/jobs/prepare_ai_documents.py
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# A normal Python process defines __file__. Databricks serverless executes a
+# spark_python_task through an IPython wrapper that exposes the script path as
+# "filename". Support both execution models before importing src.*.
+executed_file = globals().get("__file__") or globals().get("filename")
+
+if executed_file:
+    project_root = Path(executed_file).resolve().parents[2]
+    project_root_text = str(project_root)
+
+    if project_root_text not in sys.path:
+        sys.path.insert(0, project_root_text)
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
